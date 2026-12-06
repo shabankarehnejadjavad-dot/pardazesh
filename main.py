@@ -5,7 +5,7 @@ import time
 from processor_bot import config
 from processor_bot.bale_api import BaleAPI
 from processor_bot.receiver import extract_message_content
-from processor_bot.keyboards import review_keyboard
+from processor_bot.keyboards import review_keyboard, main_menu_keyboard
 
 from processor_bot.parser import parse_product
 from processor_bot.pricing import (
@@ -32,6 +32,10 @@ log = logging.getLogger("GamStyleProcessor")
 
 
 api = BaleAPI(config.BOT_TOKEN)
+
+
+# کاربران در انتظار ارسال قوانین سود از طریق منوی تنظیمات
+awaiting_rules = set()
 
 
 def send(chat_id, text, keyboard=None):
@@ -67,7 +71,7 @@ def show_rules(chat_id):
         send(
             chat_id,
             "هنوز قانون سودی ثبت نشده است.\n\n"
-            "برای تنظیم قوانین از دستور /setrules استفاده کن."
+            "برای تنظیم قوانین، دکمه «⚙️ تنظیم قوانین سود» را انتخاب کن."
         )
 
         return
@@ -89,7 +93,8 @@ def show_rules(chat_id):
 
     send(
         chat_id,
-        "\n".join(lines)
+        "\n".join(lines),
+        main_menu_keyboard()
     )
 
 
@@ -105,7 +110,6 @@ def handle_set_rules(chat_id, text):
         send(
             chat_id,
             "قالب تنظیم سود:\n\n"
-            "/setrules\n"
             "0-1399999:200000\n"
             "1400000-2499999:350000\n"
             "2500000-*:500000\n\n"
@@ -123,14 +127,16 @@ def handle_set_rules(chat_id, text):
         send(
             chat_id,
             f"قوانین سود با موفقیت ذخیره شدند.\n"
-            f"تعداد بازه‌ها: {len(rules)}"
+            f"تعداد بازه‌ها: {len(rules)}",
+            main_menu_keyboard()
         )
 
     except Exception as exc:
 
         send(
             chat_id,
-            f"خطا در تنظیم قوانین:\n{exc}"
+            f"خطا در تنظیم قوانین:\n{exc}",
+            main_menu_keyboard()
         )
 
 
@@ -294,7 +300,8 @@ def handle_stock_message(user_id, chat_id, text):
             f"قیمت فروش: {format_price(result['sale_price'])} تومان\n"
             f"سود: {format_price(result['profit'])} تومان\n"
             f"موجودی: {result['stock']}\n\n"
-            "اکنون می‌توانی از پنل مدیریت ربات فروشگاهی، محصول را منتشر کنی."
+            "اکنون می‌توانی از پنل مدیریت ربات فروشگاهی، محصول را منتشر کنی.",
+            main_menu_keyboard()
         )
 
     except Exception as exc:
@@ -326,43 +333,77 @@ def handle_message(message):
     ).strip()
 
     if text.startswith("/start"):
-
+        awaiting_rules.discard(user_id)
         send(
             chat_id,
             "ربات پردازش محصولات گام استایل فعال است.\n\n"
-            "پست محصول را همراه تصویر برای من بفرست.\n\n"
-            "دستورات:\n"
-            "/rules - مشاهده قوانین سود\n"
-            "/setrules - تنظیم قوانین سود\n"
-            "/cancel - لغو عملیات جاری"
+            "عملیات موردنظر را از منوی پایین انتخاب کن.",
+            main_menu_keyboard()
         )
-
         return
 
-    if text.startswith("/cancel"):
-
-        database.clear_state(user_id)
-
+    if text == "➕ ثبت محصول جدید":
+        awaiting_rules.discard(user_id)
         send(
             chat_id,
-            "عملیات لغو شد."
+            "پست محصول را همراه تصویر و متن مشخصات برای من بفرست.",
+            main_menu_keyboard()
         )
-
         return
 
-    if text.startswith("/rules"):
-
+    if text == "💰 مشاهده قوانین سود":
+        awaiting_rules.discard(user_id)
         show_rules(chat_id)
+        return
 
+    if text == "⚙️ تنظیم قوانین سود":
+        awaiting_rules.add(user_id)
+        send(
+            chat_id,
+            "قوانین را در پیام بعدی، هر بازه در یک خط بفرست.\n\n"
+            "نمونه:\n"
+            "0-1399999:200000\n"
+            "1400000-2499999:350000\n"
+            "2500000-*:500000\n\n"
+            "مبالغ به تومان هستند.",
+            main_menu_keyboard()
+        )
+        return
+
+    if text == "❌ لغو عملیات" or text.startswith("/cancel"):
+        awaiting_rules.discard(user_id)
+        database.clear_state(user_id)
+        send(
+            chat_id,
+            "عملیات لغو شد.",
+            main_menu_keyboard()
+        )
+        return
+
+    if text == "ℹ️ راهنما":
+        send(
+            chat_id,
+            "راهنمای ربات پردازش محصولات گام استایل\n\n"
+            "• ثبت محصول: پست دارای تصویر و مشخصات را ارسال کن.\n"
+            "• مشاهده قوانین سود: قوانین فعلی را نمایش می‌دهد.\n"
+            "• تنظیم قوانین سود: بازه‌های سود را طبق نمونه ارسال کن.\n"
+            "• پس از تأیید محصول، موجودی را به عدد وارد کن.",
+            main_menu_keyboard()
+        )
+        return
+
+    if user_id in awaiting_rules:
+        awaiting_rules.discard(user_id)
+        handle_set_rules(chat_id, "/setrules\n" + text)
+        return
+
+    # پشتیبانی از دستورات قدیمی برای سازگاری
+    if text.startswith("/rules"):
+        show_rules(chat_id)
         return
 
     if text.startswith("/setrules"):
-
-        handle_set_rules(
-            chat_id,
-            text
-        )
-
+        handle_set_rules(chat_id, text)
         return
 
     if handle_stock_message(
