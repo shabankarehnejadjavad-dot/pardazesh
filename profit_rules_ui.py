@@ -205,9 +205,9 @@ def handle_profit_callback(callback):
 
         if data == "pr:add":
             if not rules:
-                _set(user_id, "first_max", {})
+                _set(user_id, "first_profit", {"maximum": None})
                 api.answer(callback_id)
-                api.send(chat_id, "حداکثر قیمت خرید اولین بازه را وارد کن. برای بازه نامحدود «بدون سقف» بنویس.")
+                api.send(chat_id, "هنوز قانونی وجود ندارد. مبلغ سود ثابت اولین قانون را به تومان وارد کن. این قانون از صفر تا بدون سقف اعمال می‌شود.")
                 return True
             rows = [[{
                 "text": f"قانون {i + 1}: {_fmt(r['minimum'])} تا {_fmt(r['maximum'])}",
