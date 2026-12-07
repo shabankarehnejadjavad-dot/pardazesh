@@ -21,6 +21,7 @@ from processor_bot.product_manager import (
 )
 
 from shared import database
+from processor_bot.profit_rules_ui import open_profit_menu, handle_profit_message, handle_profit_callback
 
 
 logging.basicConfig(
@@ -357,21 +358,14 @@ def handle_message(message):
         return
 
     if text == "⚙️ تنظیم قوانین سود":
-        awaiting_rules.add(user_id)
-        send(
-            chat_id,
-            "قوانین را در پیام بعدی، هر بازه در یک خط بفرست.\n\n"
-            "نمونه:\n"
-            "0-1399999:200000\n"
-            "1400000-2499999:350000\n"
-            "2500000-*:500000\n\n"
-            "مبالغ به تومان هستند.",
-            main_menu_keyboard()
-        )
+        awaiting_rules.discard(user_id)
+        database.clear_session(user_id)
+        open_profit_menu(chat_id)
         return
 
     if text == "❌ لغو عملیات" or text.startswith("/cancel"):
         awaiting_rules.discard(user_id)
+        database.clear_session(user_id)
         database.clear_state(user_id)
         send(
             chat_id,
@@ -390,6 +384,9 @@ def handle_message(message):
             "• پس از تأیید محصول، موجودی را به عدد وارد کن.",
             main_menu_keyboard()
         )
+        return
+
+    if handle_profit_message(user_id, chat_id, text):
         return
 
     if user_id in awaiting_rules:
@@ -443,6 +440,9 @@ def handle_callback(callback):
         return
 
     try:
+
+        if handle_profit_callback(callback):
+            return
 
         if data.startswith("approve:"):
 
