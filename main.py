@@ -365,6 +365,7 @@ def handle_message(message):
 
     if text == "❌ لغو عملیات" or text.startswith("/cancel"):
         awaiting_rules.discard(user_id)
+        database.clear_session(user_id)
         database.clear_state(user_id)
         send(
             chat_id,
