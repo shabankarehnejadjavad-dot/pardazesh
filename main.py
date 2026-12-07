@@ -439,6 +439,9 @@ def handle_callback(callback):
 
     try:
 
+        if handle_profit_callback(callback):
+            return
+
         if data.startswith("approve:"):
 
             pending_id = int(
