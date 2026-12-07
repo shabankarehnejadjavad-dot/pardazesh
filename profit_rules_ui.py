@@ -97,8 +97,8 @@ def handle_profit_message(user_id, chat_id, text):
             _set(user_id, "first_confirm", payload)
             _send(
                 chat_id,
-                "پیش‌نمایش اولین قانون\\n\\n"
-                f"بازه خرید: ۰ تا {_fmt(payload['maximum'])} تومان\\n"
+                "پیش‌نمایش اولین قانون\n\n"
+                f"بازه خرید: ۰ تا {_fmt(payload['maximum'])} تومان\n"
                 f"سود ثابت: {format_price(profit)} تومان",
                 _keyboard([
                     [{"text": "✅ تأیید و ذخیره", "callback_data": "pr:confirm_first"}],
