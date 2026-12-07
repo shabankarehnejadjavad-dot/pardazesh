@@ -359,6 +359,7 @@ def handle_message(message):
 
     if text == "⚙️ تنظیم قوانین سود":
         awaiting_rules.discard(user_id)
+        database.clear_session(user_id)
         open_profit_menu(chat_id)
         return
 
