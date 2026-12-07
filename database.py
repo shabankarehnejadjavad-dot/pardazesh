@@ -362,6 +362,7 @@ def get_profit_rules():
 
         return [
             {
+                "id": row["id"],
                 "minimum": row["min_price"],
                 "maximum": row["max_price"],
                 "profit": row["profit"]
@@ -399,3 +400,78 @@ def mark_update_processed(update_id):
             ON CONFLICT(key)
             DO UPDATE SET value = excluded.value
         """, (str(int(update_id)),))
+
+
+
+def set_session(user_id, action, payload=None):
+    with connect() as con:
+        con.execute("""
+            INSERT INTO processor_sessions (
+                user_id, action, payload_json, updated_at
+            )
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                action = excluded.action,
+                payload_json = excluded.payload_json,
+                updated_at = excluded.updated_at
+        """, (
+            int(user_id),
+            str(action),
+            json.dumps(payload or {}, ensure_ascii=False),
+            now()
+        ))
+
+
+def get_session(user_id):
+    with connect() as con:
+        row = con.execute("""
+            SELECT action, payload_json
+            FROM processor_sessions
+            WHERE user_id = ?
+        """, (int(user_id),)).fetchone()
+
+        if not row:
+            return None
+
+        return {
+            "action": row["action"],
+            "payload": json.loads(row["payload_json"] or "{}")
+        }
+
+
+def clear_session(user_id):
+    with connect() as con:
+        con.execute(
+            "DELETE FROM processor_sessions WHERE user_id = ?",
+            (int(user_id),)
+        )
+
+
+def add_profit_rule(minimum, maximum, profit):
+    with connect() as con:
+        cursor = con.execute("""
+            INSERT INTO profit_rules (min_price, max_price, profit)
+            VALUES (?, ?, ?)
+        """, (int(minimum), maximum, int(profit)))
+        return cursor.lastrowid
+
+
+def update_profit_rule(rule_id, minimum, maximum, profit):
+    with connect() as con:
+        cursor = con.execute("""
+            UPDATE profit_rules
+            SET min_price = ?, max_price = ?, profit = ?
+            WHERE id = ?
+        """, (int(minimum), maximum, int(profit), int(rule_id)))
+        if cursor.rowcount != 1:
+            raise ValueError("قانون موردنظر پیدا نشد.")
+
+
+def delete_profit_rule(rule_id):
+    with connect() as con:
+        cursor = con.execute(
+            "DELETE FROM profit_rules WHERE id = ?",
+            (int(rule_id),)
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("قانون موردنظر پیدا نشد.")
