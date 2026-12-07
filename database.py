@@ -482,3 +482,67 @@ def delete_profit_rule(rule_id):
         )
         if cursor.rowcount != 1:
             raise ValueError("قانون موردنظر پیدا نشد.")
+
+
+
+def split_profit_rule(rule_id, split_price, new_profit):
+    split_price = int(split_price)
+    new_profit = int(new_profit)
+
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute("""
+            SELECT min_price, max_price, profit
+            FROM profit_rules
+            WHERE id = ?
+        """, (int(rule_id),)).fetchone()
+
+        if not row:
+            raise ValueError("قانون موردنظر پیدا نشد.")
+
+        minimum = int(row["min_price"])
+        maximum = row["max_price"]
+
+        if split_price <= minimum:
+            raise ValueError("مبلغ شروع قانون جدید باید از حداقل بازه بیشتر باشد.")
+        if maximum is not None and split_price > int(maximum):
+            raise ValueError("مبلغ شروع قانون جدید خارج از بازه انتخاب‌شده است.")
+
+        con.execute("""
+            UPDATE profit_rules
+            SET max_price = ?
+            WHERE id = ?
+        """, (split_price - 1, int(rule_id)))
+
+        con.execute("""
+            INSERT INTO profit_rules (min_price, max_price, profit)
+            VALUES (?, ?, ?)
+        """, (split_price, maximum, new_profit))
+
+
+def merge_delete_profit_rule(rule_id, target_id, new_minimum, new_maximum):
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+
+        deleted = con.execute(
+            "SELECT id FROM profit_rules WHERE id = ?",
+            (int(rule_id),)
+        ).fetchone()
+        target = con.execute(
+            "SELECT id FROM profit_rules WHERE id = ?",
+            (int(target_id),)
+        ).fetchone()
+
+        if not deleted or not target or int(rule_id) == int(target_id):
+            raise ValueError("قانون انتخاب‌شده دیگر معتبر نیست.")
+
+        con.execute("""
+            UPDATE profit_rules
+            SET min_price = ?, max_price = ?
+            WHERE id = ?
+        """, (int(new_minimum), new_maximum, int(target_id)))
+
+        con.execute(
+            "DELETE FROM profit_rules WHERE id = ?",
+            (int(rule_id),)
+        )
