@@ -84,6 +84,29 @@ def handle_profit_message(user_id, chat_id, text):
     payload = session["payload"]
 
     try:
+        if action == "first_max":
+            maximum = _parse_amount(text, allow_unlimited=True)
+            payload["maximum"] = maximum
+            _set(user_id, "first_profit", payload)
+            _send(chat_id, "مبلغ سود ثابت اولین بازه را به تومان وارد کن.")
+            return True
+
+        if action == "first_profit":
+            profit = _parse_amount(text)
+            payload["profit"] = profit
+            _set(user_id, "first_confirm", payload)
+            _send(
+                chat_id,
+                "پیش‌نمایش اولین قانون\\n\\n"
+                f"بازه خرید: ۰ تا {_fmt(payload['maximum'])} تومان\\n"
+                f"سود ثابت: {format_price(profit)} تومان",
+                _keyboard([
+                    [{"text": "✅ تأیید و ذخیره", "callback_data": "pr:confirm_first"}],
+                    [{"text": "لغو", "callback_data": "pr:cancel"}],
+                ])
+            )
+            return True
+
         if action == "add_split":
             split = _parse_amount(text)
             rule = payload["rule"]
@@ -267,6 +290,17 @@ def handle_profit_callback(callback):
                     [{"text": "لغو", "callback_data": "pr:cancel"}],
                 ])
             )
+            return True
+
+        if data == "pr:confirm_first":
+            session = database.get_session(user_id)
+            if not session or session["action"] != "first_confirm":
+                raise ValueError("پیش‌نمایش قانون اول منقضی شده است.")
+            p = session["payload"]
+            database.add_profit_rule(0, p["maximum"], p["profit"])
+            _clear(user_id)
+            api.answer(callback_id, "اولین قانون ذخیره شد.")
+            api.send(chat_id, _rules_text(), _menu_keyboard())
             return True
 
         if data == "pr:confirm_add":
