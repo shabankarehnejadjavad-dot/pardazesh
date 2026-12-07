@@ -141,6 +141,13 @@ def init_db():
             max_price INTEGER,
             profit INTEGER NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS processor_sessions (
+            user_id INTEGER PRIMARY KEY,
+            action TEXT NOT NULL,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL
+        );
         """)
 
 
@@ -355,7 +362,7 @@ def get_profit_rules():
     with connect() as con:
 
         rows = con.execute("""
-            SELECT min_price, max_price, profit
+            SELECT id, min_price, max_price, profit
             FROM profit_rules
             ORDER BY min_price
         """).fetchall()
