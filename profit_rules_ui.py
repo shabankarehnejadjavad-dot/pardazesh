@@ -312,8 +312,7 @@ def handle_profit_callback(callback):
             split = p["split"]
             if rule["maximum"] is not None and split > rule["maximum"]:
                 raise ValueError("بازه انتخابی دیگر معتبر نیست.")
-            database.update_profit_rule(rule["id"], rule["minimum"], split - 1, rule["profit"])
-            database.add_profit_rule(split, rule["maximum"], p["profit"])
+            database.split_profit_rule(rule["id"], split, p["profit"])
             _clear(user_id)
             api.answer(callback_id, "قانون جدید ذخیره شد.")
             api.send(chat_id, _rules_text(), _menu_keyboard())
@@ -336,10 +335,9 @@ def handle_profit_callback(callback):
             if not session or session["action"] != "delete_confirm":
                 raise ValueError("پیش‌نمایش حذف منقضی شده است.")
             p = session["payload"]
-            database.update_profit_rule(
-                p["target_id"], p["new_minimum"], p["new_maximum"], p["target_profit"]
+            database.merge_delete_profit_rule(
+                p["rule_id"], p["target_id"], p["new_minimum"], p["new_maximum"]
             )
-            database.delete_profit_rule(p["rule_id"])
             _clear(user_id)
             api.answer(callback_id, "قانون حذف و بازه‌ها ادغام شدند.")
             api.send(chat_id, _rules_text(), _menu_keyboard())
