@@ -1,57 +1,41 @@
-
 import logging
 import time
 
 from processor_bot import config
 from processor_bot.bale_api import BaleAPI
 from processor_bot.receiver import extract_message_content
-from processor_bot.keyboards import review_keyboard, main_menu_keyboard
-
+from processor_bot.keyboards import main_menu_keyboard, review_keyboard
 from processor_bot.parser import parse_product
-from processor_bot.pricing import (
-    calculate_price,
-    save_rules,
-    format_price
-)
-
+from processor_bot.pricing import calculate_price, format_price
 from processor_bot.product_manager import (
     approve_pending,
     reject_pending,
-    finish_product
+    finish_product,
 )
-
+from processor_bot.profit_rules_ui import (
+    open_profit_menu,
+    handle_profit_message,
+    handle_profit_callback,
+)
 from shared import database
-from processor_bot.profit_rules_ui import open_profit_menu, handle_profit_message, handle_profit_callback
 
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s"
+    format="%(asctime)s | %(levelname)s | %(message)s",
 )
-
 log = logging.getLogger("GamStyleProcessor")
-
 
 api = BaleAPI(config.BOT_TOKEN)
 
 
-# کاربران در انتظار ارسال قوانین سود از طریق منوی تنظیمات
-awaiting_rules = set()
-
-
 def send(chat_id, text, keyboard=None):
-
-    api.send(
-        chat_id,
-        text,
-        keyboard
-    )
+    """Send a message through the shared Bale API client."""
+    return api.send(chat_id, text, keyboard)
 
 
 def get_user_id(message):
-
     user = message.get("from") or {}
-
     try:
         return int(user.get("id", 0))
     except (TypeError, ValueError):
@@ -59,90 +43,51 @@ def get_user_id(message):
 
 
 def is_admin(user_id):
+    try:
+        return int(user_id) == config.ADMIN_ID
+    except (TypeError, ValueError):
+        return False
 
-    return int(user_id) == config.ADMIN_ID
+
+def answer_callback(callback_id, text=""):
+    """Answer a callback without allowing an answer failure to hide the real error."""
+    if not callback_id:
+        return
+    try:
+        api.answer(callback_id, text)
+    except Exception:
+        log.exception("Could not answer callback query")
 
 
 def show_rules(chat_id):
-
     rules = database.get_profit_rules()
 
     if not rules:
-
         send(
             chat_id,
-            "هنوز قانون سودی ثبت نشده است.\n\n"
-            "برای تنظیم قوانین، دکمه «⚙️ تنظیم قوانین سود» را انتخاب کن."
+            "هنوز هیچ قانون سودی ثبت نشده است.\n"
+            "برای ساخت اولین قانون، دکمه «⚙️ تنظیم قوانین سود» را بزن.",
+            main_menu_keyboard(),
         )
-
         return
 
-    lines = ["قوانین فعلی سود:\n"]
-
-    for rule in rules:
-
+    lines = ["📋 قوانین فعال سود", ""]
+    for index, rule in enumerate(rules, start=1):
         maximum = (
             format_price(rule["maximum"])
             if rule["maximum"] is not None
             else "بدون سقف"
         )
-
         lines.append(
-            f"{format_price(rule['minimum'])} تا {maximum}"
-            f" تومان ← سود {format_price(rule['profit'])} تومان"
+            f"قانون {index}\n"
+            f"بازه قیمت خرید: {format_price(rule['minimum'])} تا {maximum} تومان\n"
+            f"سود ثابت: {format_price(rule['profit'])} تومان"
         )
 
-    send(
-        chat_id,
-        "\n".join(lines),
-        main_menu_keyboard()
-    )
-
-
-def handle_set_rules(chat_id, text):
-
-    content = text.split(
-        "\n",
-        1
-    )
-
-    if len(content) < 2:
-
-        send(
-            chat_id,
-            "قالب تنظیم سود:\n\n"
-            "0-1399999:200000\n"
-            "1400000-2499999:350000\n"
-            "2500000-*:500000\n\n"
-            "مبالغ به تومان هستند."
-        )
-
-        return
-
-    try:
-
-        rules = save_rules(
-            content[1]
-        )
-
-        send(
-            chat_id,
-            f"قوانین سود با موفقیت ذخیره شدند.\n"
-            f"تعداد بازه‌ها: {len(rules)}",
-            main_menu_keyboard()
-        )
-
-    except Exception as exc:
-
-        send(
-            chat_id,
-            f"خطا در تنظیم قوانین:\n{exc}",
-            main_menu_keyboard()
-        )
+    send(chat_id, "\n\n".join(lines), main_menu_keyboard())
 
 
 def show_product_preview(chat_id, product, image_file_id, pending_id):
-
     caption = (
         "محصول جدید دریافت شد.\n\n"
         f"شناسه تأمین‌کننده: #{product['supplier_id']}\n"
@@ -152,143 +97,90 @@ def show_product_preview(chat_id, product, image_file_id, pending_id):
         f"سود: {format_price(product['profit'])} تومان\n"
         f"قیمت فروش: {format_price(product['sale_price'])} تومان\n"
         f"دسته: {product['category']}\n\n"
-        "برای ثبت محصول، آن را تأیید کن."
+        "برای ادامه، محصول را تأیید یا رد کن."
     )
-
     api.send_photo(
         chat_id,
         image_file_id,
         caption,
-        review_keyboard(pending_id)
+        review_keyboard(pending_id),
     )
 
 
 def handle_new_product(message, chat_id):
+    content = extract_message_content(message)
 
-    content = extract_message_content(
-        message
-    )
-
-    if not content["image_file_id"]:
-
+    if not content.get("image_file_id"):
         send(
             chat_id,
             "تصویر محصول پیدا نشد.\n"
-            "لطفاً پست را همراه تصویر برای ربات بفرست."
+            "پست تأمین‌کننده را همراه تصویر و متن مشخصات ارسال کن.",
+            main_menu_keyboard(),
         )
-
         return
 
-    if not content["text"].strip():
-
-        send(
-            chat_id,
-            "متن محصول پیدا نشد."
-        )
-
+    product_text = (content.get("text") or "").strip()
+    if not product_text:
+        send(chat_id, "متن مشخصات محصول پیدا نشد.", main_menu_keyboard())
         return
 
     try:
+        product = parse_product(product_text)
 
-        product = parse_product(
-            content["text"]
-        )
-
-        duplicate = database.is_duplicate(
-            product["supplier_id"]
-        )
-
+        duplicate = database.is_duplicate(product["supplier_id"])
         if duplicate["duplicate"]:
-
-            old_code = duplicate["internal_code"]
-
-            send(
-                chat_id,
-                "این شناسه قبلاً دریافت شده است.\n"
-                + (
-                    f"کد داخلی قبلی: {old_code}"
-                    if old_code else ""
-                )
-            )
-
+            old_code = duplicate.get("internal_code") or ""
+            message_text = "این شناسه قبلاً دریافت یا در فروشگاه ثبت شده است."
+            if old_code:
+                message_text += f"\nکد داخلی قبلی: {old_code}"
+            send(chat_id, message_text, main_menu_keyboard())
             return
 
-        price_data = calculate_price(
-            product["purchase_price"]
-        )
-
+        price_data = calculate_price(product["purchase_price"])
         product.update(price_data)
 
         pending_id = database.create_pending(
             product,
             content["image_file_id"],
-            price_data
+            price_data,
         )
 
         show_product_preview(
             chat_id,
             product,
             content["image_file_id"],
-            pending_id
+            pending_id,
         )
 
     except Exception as exc:
-
         log.exception("Product processing failed")
-
         send(
             chat_id,
-            f"محصول پردازش نشد:\n{exc}"
+            f"پردازش محصول انجام نشد:\n{exc}",
+            main_menu_keyboard(),
         )
 
 
 def handle_stock_message(user_id, chat_id, text):
-
-    state = database.get_state(
-        user_id
-    )
-
-    if not state:
+    state = database.get_state(user_id)
+    if not state or state.get("state") != "awaiting_stock":
         return False
 
-    if state["state"] != "awaiting_stock":
-        return False
-
-    normalized = text.translate(
-        str.maketrans(
-            "۰۱۲۳۴۵۶۷۸۹",
-            "0123456789"
-        )
-    )
+    normalized = str(text).translate(
+        str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+    ).strip()
 
     if not normalized.isdigit():
-
-        send(
-            chat_id,
-            "موجودی باید یک عدد صحیح باشد.\n"
-            "مثلاً: 12"
-        )
-
+        send(chat_id, "موجودی باید یک عدد صحیح باشد. مثال: ۱۲")
         return True
 
     stock = int(normalized)
-
     if stock <= 0:
-
-        send(
-            chat_id,
-            "برای ثبت محصول قابل فروش، موجودی باید بیشتر از صفر باشد."
-        )
-
+        send(chat_id, "موجودی باید بیشتر از صفر باشد.")
         return True
 
     try:
-
-        result = finish_product(
-            state["pending_id"],
-            stock
-        )
-
+        result = finish_product(state["pending_id"], stock)
         database.clear_state(user_id)
 
         send(
@@ -301,27 +193,19 @@ def handle_stock_message(user_id, chat_id, text):
             f"قیمت فروش: {format_price(result['sale_price'])} تومان\n"
             f"سود: {format_price(result['profit'])} تومان\n"
             f"موجودی: {result['stock']}\n\n"
-            "اکنون می‌توانی از پنل مدیریت ربات فروشگاهی، محصول را منتشر کنی.",
-            main_menu_keyboard()
+            "اکنون می‌توانی محصول را از پنل مدیریت فروشگاه منتشر کنی.",
+            main_menu_keyboard(),
         )
-
     except Exception as exc:
-
         log.exception("Saving product failed")
-
-        send(
-            chat_id,
-            f"ثبت محصول انجام نشد:\n{exc}"
-        )
+        send(chat_id, f"ثبت محصول انجام نشد:\n{exc}", main_menu_keyboard())
 
     return True
 
 
 def handle_message(message):
-
     chat = message.get("chat") or {}
     chat_id = chat.get("id")
-
     user_id = get_user_id(message)
 
     if not chat_id or not is_admin(user_id):
@@ -334,258 +218,179 @@ def handle_message(message):
     ).strip()
 
     if text.startswith("/start"):
-        awaiting_rules.discard(user_id)
         send(
             chat_id,
             "ربات پردازش محصولات گام استایل فعال است.\n\n"
             "عملیات موردنظر را از منوی پایین انتخاب کن.",
-            main_menu_keyboard()
+            main_menu_keyboard(),
         )
         return
 
+    if text in {"❌ لغو عملیات", "/cancel"}:
+        database.clear_session(user_id)
+        database.clear_state(user_id)
+        send(chat_id, "عملیات جاری لغو شد.", main_menu_keyboard())
+        return
+
     if text == "➕ ثبت محصول جدید":
-        awaiting_rules.discard(user_id)
+        database.clear_session(user_id)
         send(
             chat_id,
-            "پست محصول را همراه تصویر و متن مشخصات برای من بفرست.",
-            main_menu_keyboard()
+            "اکنون پست تأمین‌کننده را همراه تصویر و متن مشخصات ارسال کن.",
+            main_menu_keyboard(),
         )
         return
 
     if text == "💰 مشاهده قوانین سود":
-        awaiting_rules.discard(user_id)
+        database.clear_session(user_id)
         show_rules(chat_id)
         return
 
     if text == "⚙️ تنظیم قوانین سود":
-        awaiting_rules.discard(user_id)
         database.clear_session(user_id)
         open_profit_menu(chat_id)
-        return
-
-    if text == "❌ لغو عملیات" or text.startswith("/cancel"):
-        awaiting_rules.discard(user_id)
-        database.clear_session(user_id)
-        database.clear_state(user_id)
-        send(
-            chat_id,
-            "عملیات لغو شد.",
-            main_menu_keyboard()
-        )
         return
 
     if text == "ℹ️ راهنما":
         send(
             chat_id,
             "راهنمای ربات پردازش محصولات گام استایل\n\n"
-            "• ثبت محصول: پست دارای تصویر و مشخصات را ارسال کن.\n"
-            "• مشاهده قوانین سود: قوانین فعلی را نمایش می‌دهد.\n"
-            "• تنظیم قوانین سود: بازه‌های سود را طبق نمونه ارسال کن.\n"
-            "• پس از تأیید محصول، موجودی را به عدد وارد کن.",
-            main_menu_keyboard()
+            "• ثبت محصول: پست تأمین‌کننده را همراه تصویر و مشخصات ارسال کن.\n"
+            "• مشاهده قوانین سود: قوانین فعال را نمایش می‌دهد.\n"
+            "• تنظیم قوانین سود: افزودن، ویرایش، حذف و محاسبه آزمایشی با دکمه انجام می‌شود.\n"
+            "• پس از تأیید محصول، موجودی آن را به عدد وارد کن.\n"
+            "• برای لغو هر عملیات، دکمه «❌ لغو عملیات» را بزن.",
+            main_menu_keyboard(),
         )
         return
 
+    # متن‌هایی که در انتظار ورودی یکی از مراحل مدیریت سود هستند،
+    # باید پیش از پردازش محصول به رابط قوانین سود برسند.
     if handle_profit_message(user_id, chat_id, text):
         return
 
-    if user_id in awaiting_rules:
-        awaiting_rules.discard(user_id)
-        handle_set_rules(chat_id, "/setrules\n" + text)
+    if handle_stock_message(user_id, chat_id, text):
         return
 
-    # پشتیبانی از دستورات قدیمی برای سازگاری
-    if text.startswith("/rules"):
-        show_rules(chat_id)
-        return
-
-    if text.startswith("/setrules"):
-        handle_set_rules(chat_id, text)
-        return
-
-    if handle_stock_message(
-        user_id,
-        chat_id,
-        text
-    ):
-
-        return
-
-    handle_new_product(
-        message,
-        chat_id
-    )
+    # پیام‌های دارای عکس یا متن مشخصات در این مرحله به‌عنوان پست محصول بررسی می‌شوند.
+    handle_new_product(message, chat_id)
 
 
 def handle_callback(callback):
-
     user = callback.get("from") or {}
-
-    user_id = int(user.get("id", 0))
+    user_id = get_user_id({"from": user})
 
     if not is_admin(user_id):
         return
 
-    data = str(
-        callback.get("data") or ""
-    )
-
-    callback_id = callback.get("id")
-
     message = callback.get("message") or {}
-    chat = message.get("chat") or {}
-    chat_id = chat.get("id")
+    chat_id = (message.get("chat") or {}).get("id")
+    callback_id = callback.get("id")
+    data = str(callback.get("data") or "")
 
     if not chat_id:
+        answer_callback(callback_id, "گفت‌وگو پیدا نشد.")
+        return
+
+    # همه callbackهای مدیریت سود با پیشوند pr: در رابط اختصاصی پردازش می‌شوند.
+    try:
+        if handle_profit_callback(callback):
+            return
+    except Exception:
+        log.exception("Profit rules callback failed")
+        answer_callback(callback_id, "عملیات مدیریت سود انجام نشد.")
+        send(chat_id, "در مدیریت قوانین سود خطایی رخ داد.", main_menu_keyboard())
         return
 
     try:
-
-        if handle_profit_callback(callback):
-            return
-
         if data.startswith("approve:"):
+            pending_id = int(data.split(":", 1)[1])
+            product = approve_pending(pending_id)
 
-            pending_id = int(
-                data.split(":", 1)[1]
-            )
+            database.set_state(user_id, "awaiting_stock", pending_id)
 
-            product = approve_pending(
-                pending_id
-            )
-
-            database.set_state(
-                user_id,
-                "awaiting_stock",
-                pending_id
-            )
-
-            api.answer(
-                callback_id,
-                "محصول تأیید شد."
-            )
-
+            answer_callback(callback_id, "محصول تأیید شد.")
             send(
                 chat_id,
                 "محصول تأیید شد.\n\n"
                 f"نام: {product['title']}\n"
                 f"قیمت فروش: {format_price(product['sale_price'])} تومان\n\n"
                 "حالا موجودی محصول را به عدد وارد کن.\n"
-                "مثلاً: 12\n\n"
-                "برای لغو /cancel را بفرست."
+                "مثال: ۱۲",
             )
+            return
 
-        elif data.startswith("reject:"):
+        if data.startswith("reject:"):
+            pending_id = int(data.split(":", 1)[1])
+            reject_pending(pending_id)
 
-            pending_id = int(
-                data.split(":", 1)[1]
-            )
-
-            reject_pending(
-                pending_id
-            )
-
-            api.answer(
-                callback_id,
-                "محصول رد شد."
-            )
-
+            answer_callback(callback_id, "محصول رد شد.")
             send(
                 chat_id,
-                "محصول رد شد و در فروشگاه ثبت نشد."
+                "محصول رد شد و در فروشگاه ثبت نشد.",
+                main_menu_keyboard(),
             )
+            return
+
+        answer_callback(callback_id, "این دکمه شناخته نشد.")
 
     except Exception as exc:
-
         log.exception("Callback processing failed")
-
-        api.answer(
-            callback_id,
-            "عملیات انجام نشد."
-        )
-
-        send(
-            chat_id,
-            f"خطا:\n{exc}"
-        )
+        answer_callback(callback_id, "عملیات انجام نشد.")
+        send(chat_id, f"خطا در انجام عملیات:\n{exc}", main_menu_keyboard())
 
 
 def handle_update(update):
-
     if "message" in update:
-
-        handle_message(
-            update["message"]
-        )
-
+        handle_message(update["message"])
     elif "callback_query" in update:
-
-        handle_callback(
-            update["callback_query"]
-        )
+        handle_callback(update["callback_query"])
 
 
 def main():
-
     database.init_db()
-
-    log.info("Processor bot started.")
+    log.info("Gam Style processor bot started.")
 
     last_update_id = database.get_last_update_id()
 
-    while True:
+    try:
+        while True:
+            try:
+                updates = api.updates(
+                    offset=last_update_id + 1,
+                    timeout=config.POLLING_TIMEOUT,
+                ) or []
 
-        try:
-
-            updates = api.updates(
-                offset=last_update_id + 1,
-                timeout=config.POLLING_TIMEOUT
-            )
-
-            for update in updates:
-
-                update_id = int(
-                    update["update_id"]
-                )
-
-                if update_id <= last_update_id:
-                    continue
-
-                try:
-
-                    handle_update(update)
-
-                except Exception:
-
-                    log.exception(
-                        "Update handling failed: %s",
-                        update_id
-                    )
+                for update in updates:
+                    update_id = int(update["update_id"])
+                    if update_id <= last_update_id:
+                        continue
 
                     try:
-                        api.send(
-                            config.ADMIN_ID,
-                            "در پردازش یک پیام خطای داخلی رخ داد. گزارش در کنسول ثبت شد."
-                        )
+                        handle_update(update)
                     except Exception:
-                        pass
+                        log.exception("Update handling failed: %s", update_id)
+                        try:
+                            send(
+                                config.ADMIN_ID,
+                                "در پردازش یک پیام خطای داخلی رخ داد. گزارش در کنسول ثبت شد.",
+                            )
+                        except Exception:
+                            log.exception("Could not notify admin")
 
-                database.mark_update_processed(
-                    update_id
-                )
+                    database.mark_update_processed(update_id)
+                    last_update_id = update_id
 
-                last_update_id = update_id
+            except KeyboardInterrupt:
+                raise
+            except Exception:
+                log.exception("Polling error")
+                time.sleep(4)
 
-        except KeyboardInterrupt:
-            break
-
-        except Exception:
-
-            log.exception("Polling error")
-
-            time.sleep(4)
-
-    api.close()
+    except KeyboardInterrupt:
+        log.info("Processor bot stopped by user.")
+    finally:
+        api.close()
 
 
 if __name__ == "__main__":
